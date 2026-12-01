@@ -30,8 +30,17 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (ignore all secrets, but explicitly track .env.example template)
 .env*
+!.env.example
+
+# database / local logs / IDE
+/drizzle/*.sql.bak
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea/
+Thumbs.db
 
 # vercel
 .vercel
