@@ -72,15 +72,23 @@ export function GrievanceDashboard() {
     ]);
     const gJson = await gRes.json();
     const hJson = await hRes.json();
+    const nextHealth =
+      hRes.ok && hJson.ok ? (hJson.data as HealthStatusPayload) : null;
 
     if (!gRes.ok || !gJson.ok) {
-      throw new Error(gJson.error || "Failed to load grievances");
+      return {
+        error: (gJson.error as string) || "Failed to load grievances",
+        list: null,
+        nextStats: null,
+        nextHealth,
+      };
     }
 
     return {
+      error: null,
       list: gJson.data.grievances as GrievanceWithTrace[],
       nextStats: gJson.data.stats as GrievanceStats,
-      nextHealth: hRes.ok && hJson.ok ? (hJson.data as HealthStatusPayload) : null,
+      nextHealth,
     };
   }, []);
 
@@ -89,7 +97,11 @@ export function GrievanceDashboard() {
       setLoading(true);
       setLoadError(null);
       try {
-        const { list, nextStats, nextHealth } = await fetchDashboardData();
+        const { error, list, nextStats, nextHealth } = await fetchDashboardData();
+        if (nextHealth) setHealth(nextHealth);
+        if (error || !list || !nextStats) {
+          throw new Error(error || "Failed to load grievances");
+        }
         applyPayload(list, nextStats, nextHealth, preferSelectId);
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : "Failed to reach server");
@@ -103,11 +115,15 @@ export function GrievanceDashboard() {
   useEffect(() => {
     let cancelled = false;
     fetchDashboardData()
-      .then(({ list, nextStats, nextHealth }) => {
-        if (!cancelled) {
-          applyPayload(list, nextStats, nextHealth);
-          setLoadError(null);
+      .then(({ error, list, nextStats, nextHealth }) => {
+        if (cancelled) return;
+        if (nextHealth) setHealth(nextHealth);
+        if (error || !list || !nextStats) {
+          setLoadError(error || "Failed to load grievances");
+          return;
         }
+        applyPayload(list, nextStats, nextHealth);
+        setLoadError(null);
       })
       .catch((err) => {
         if (!cancelled) {

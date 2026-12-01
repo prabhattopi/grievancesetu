@@ -2,6 +2,7 @@ import { asc, desc } from "drizzle-orm";
 import { z } from "zod";
 import { processCitizenGrievance } from "@/agents/orchestrator";
 import { getDb } from "@/db";
+import { ensureSchemaTables, isMissingRelationError } from "@/db/bootstrap";
 import { actionSnapshots, decisionLogs, grievances, humanEscalations } from "@/db/schema";
 import { handleRouteError, jsonOk } from "@/lib/api-response";
 
@@ -15,6 +16,19 @@ const createGrievanceSchema = z.object({
   citizenContact: z.string().trim().max(120).optional(),
 });
 
+async function fetchRecentGrievances() {
+  const db = getDb();
+  return db.query.grievances.findMany({
+    orderBy: [desc(grievances.createdAt)],
+    limit: 50,
+    with: {
+      decisionLogs: { orderBy: [asc(decisionLogs.stepOrder)] },
+      actionSnapshots: { orderBy: [desc(actionSnapshots.createdAt)] },
+      humanEscalations: { orderBy: [desc(humanEscalations.createdAt)] },
+    },
+  });
+}
+
 /**
  * GET /api/grievances
  * Returns recent grievances with ordered decision traces, snapshots,
@@ -22,16 +36,14 @@ const createGrievanceSchema = z.object({
  */
 export async function GET() {
   try {
-    const db = getDb();
-    const rows = await db.query.grievances.findMany({
-      orderBy: [desc(grievances.createdAt)],
-      limit: 50,
-      with: {
-        decisionLogs: { orderBy: [asc(decisionLogs.stepOrder)] },
-        actionSnapshots: { orderBy: [desc(actionSnapshots.createdAt)] },
-        humanEscalations: { orderBy: [desc(humanEscalations.createdAt)] },
-      },
-    });
+    let rows;
+    try {
+      rows = await fetchRecentGrievances();
+    } catch (err) {
+      if (!isMissingRelationError(err)) throw err;
+      await ensureSchemaTables();
+      rows = await fetchRecentGrievances();
+    }
 
     const stats = {
       total: rows.length,
@@ -58,11 +70,20 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = createGrievanceSchema.parse(body);
 
-    const result = await processCitizenGrievance({
+    const input = {
       rawInput: parsed.rawInput,
       citizenName: parsed.citizenName,
       citizenContact: parsed.citizenContact,
-    });
+    };
+
+    let result;
+    try {
+      result = await processCitizenGrievance(input);
+    } catch (err) {
+      if (!isMissingRelationError(err)) throw err;
+      await ensureSchemaTables();
+      result = await processCitizenGrievance(input);
+    }
 
     return jsonOk(result, 201);
   } catch (err) {
